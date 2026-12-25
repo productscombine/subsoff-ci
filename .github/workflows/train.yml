@@ -34,5 +34,7 @@ jobs:
           git config user.name "subsoff-ci"; git config user.email "subsoff-ci@users.noreply.github.com"
           git fetch -q origin brief/train-2512 && git show origin/brief/train-2512:TRAIN.sh > /tmp/TRAIN.sh
           [ -n "$BASE" ] && export TRAIN_BASE="$BASE"; [ -n "$PRE" ] && export TRAIN_PRE="$PRE"
+          # Q-GLUE-T3B-4 (a), 25.12: four tests read child output and break on ANSI colours and CI=true; run as a laptop does.
+          unset CI; export FORCE_COLOR=0 NO_COLOR=1
           bash /tmp/TRAIN.sh "$NAME" $ITEMS > /tmp/train.out 2>&1; echo "train script rc $?"
           cat "/tmp/train-$NAME/notes" 2>/dev/null || echo "no notes"
