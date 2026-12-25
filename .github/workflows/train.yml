@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       name: { description: "train name, new for each run", required: true }
-      items: { description: "item ids in merge order, space separated", required: true }
+      items: { description: "item ids in merge order, space separated", required: false, default: "" }
       base: { description: "TRAIN_BASE: a train branch to stand on (empty = staging)", required: false, default: "" }
       pre: { description: "TRAIN_PRE: a branch merged before the items (empty = none)", required: false, default: "" }
 permissions: {}
