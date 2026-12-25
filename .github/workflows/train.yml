@@ -1,0 +1,38 @@
+# The Subsoff merge train on a public runner (free minutes). The product code lives in a PRIVATE repo: it is fetched with a
+# deploy key for the run and never printed. This log shows only the train's verdict lines (item ids, gate names, rc, seconds);
+# every full log goes back to the private repo (branch train-result/<name>).
+name: train
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "train name, new for each run", required: true }
+      items: { description: "item ids in merge order, space separated", required: true }
+      base: { description: "TRAIN_BASE: a train branch to stand on (empty = staging)", required: false, default: "" }
+      pre: { description: "TRAIN_PRE: a branch merged before the items (empty = none)", required: false, default: "" }
+permissions: {}
+concurrency: { group: "train-${{ inputs.name }}", cancel-in-progress: false }
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check the inputs
+        env: { NAME: "${{ inputs.name }}", ITEMS: "${{ inputs.items }}", BASE: "${{ inputs.base }}", PRE: "${{ inputs.pre }}" }
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
+          for i in $ITEMS; do [[ "$i" =~ ^F-[A-Z]+-[0-9]+[a-z]?$ ]] || { echo "bad item $i"; exit 1; }; done
+          for b in "$BASE" "$PRE"; do [ -z "$b" ] || [[ "$b" =~ ^[a-z0-9][a-z0-9/._-]{1,60}$ ]] || { echo "bad branch $b"; exit 1; }; done
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: staging, ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", fetch-depth: 0, show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@v6
+      - name: Train (verdict lines only)
+        env: { NAME: "${{ inputs.name }}", ITEMS: "${{ inputs.items }}", BASE: "${{ inputs.base }}", PRE: "${{ inputs.pre }}" }
+        run: |
+          git config user.name "subsoff-ci"; git config user.email "subsoff-ci@users.noreply.github.com"
+          git fetch -q origin brief/train-2512 && git show origin/brief/train-2512:TRAIN.sh > /tmp/TRAIN.sh
+          [ -n "$BASE" ] && export TRAIN_BASE="$BASE"; [ -n "$PRE" ] && export TRAIN_PRE="$PRE"
+          bash /tmp/TRAIN.sh "$NAME" $ITEMS > /tmp/train.out 2>&1; echo "train script rc $?"
+          cat "/tmp/train-$NAME/notes" 2>/dev/null || echo "no notes"
