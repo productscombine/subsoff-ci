@@ -75,6 +75,16 @@ jobs:
           echo "code $(git rev-parse --short=8 HEAD)"
           rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
           echo "npm ci rc $rc"; exit "$rc"
+      # the fixture backend seeds its published titles through the pipeline (scripts/py.mjs, r90): Python of
+      # versions.json, the pipeline's pip set and its pinned spaCy model (run 51981445361: «no pipeline r90 … python_failed»)
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: The pipeline's Python packages and spaCy model (quiet)
+        working-directory: code
+        run: |
+          model="$(node -e 'const v=require("./versions.json");const f=(o)=>{for(const x of Object.values(o||{})){if(x&&typeof x==="object"){if(x.url&&/spacy-models/.test(x.url))return x.url;const r=f(x);if(r)return r;}}};console.log(f(v)||"")')"
+          rc=0; python -m pip install -q -r pipeline/requirements.txt ${model:+"$model"} > "$RUNNER_TEMP/out/pip.log" 2>&1 || rc=$?
+          echo "python $(python -c 'import sys;print(".".join(map(str,sys.version_info[:3])))') pip rc $rc"; exit "$rc"
       - name: Build the e2e APK (eas build --local, no store credentials)
         id: build
         working-directory: code/app
