@@ -16,4 +16,8 @@ else
   node tools/e2e-backend/runner.mjs --maestro-output "$out/maestro.log" > "$out/runner.log" 2>&1; echo "flows runner rc $?"
 fi
 adb logcat -d -t 20000 > "$out/logcat.log" 2>&1 || true
+# Maestro's own debug output (a screenshot at each failed step, the command log): the only view of the screen a
+# failed flow saw. Our own app screens and logs, no secret.
+if [ -d "$HOME/.maestro/tests" ]; then cp -r "$HOME/.maestro/tests" "$out/maestro-debug" 2> /dev/null || true; fi
+adb exec-out screencap -p > "$out/last-screen.png" 2> /dev/null || true
 exit 0
