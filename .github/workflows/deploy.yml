@@ -23,7 +23,7 @@ jobs:
       - name: Check the inputs
         env: { REF: "${{ inputs.ref }}", WHAT: "${{ inputs.what }}" }
         run: |
-          [[ "$REF" =~ ^[a-z0-9][a-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
           [[ "$WHAT" =~ ^(smoke|migrate|deploy|set-webhook)$ ]] || { echo "bad what"; exit 1; }
       - name: Fetch the private code (deploy key)
         uses: actions/checkout@v4
