@@ -20,7 +20,7 @@ on:
         required: true
         type: choice
         options: [e2e-android, e2e-ios, build-apk]
-      version: { description: "build-apk only: MAJOR.MINOR.PATCH of the APK (empty = the config's 0.0.0)", required: false, default: "" }
+      version: { description: "build-apk only, and needed there: MAJOR.MINOR.PATCH of the APK (a store APK is never 0.0.0)", required: false, default: "" }
 permissions: {}
 concurrency: { group: "app-${{ inputs.what }}-${{ inputs.name }}", cancel-in-progress: false }
 defaults:
@@ -210,7 +210,9 @@ jobs:
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
           [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
-          [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
+          # run 51923653626 gave none and built 0.0.0: the store profile gets its version from this input alone
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: build-apk needs MAJOR.MINOR.PATCH"; exit 1; }
+          [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
         uses: actions/checkout@v4
@@ -234,7 +236,6 @@ jobs:
           rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
           echo "npm ci rc $rc"; exit "$rc"
       - name: The version into this checkout's app/eas.json (never committed)
-        if: inputs.version != ''
         working-directory: code
         env: { APP_VERSION: "${{ inputs.version }}" }
         run: |
@@ -269,30 +270,41 @@ jobs:
         id: facts
         if: steps.build.outcome == 'success'
         working-directory: code
+        env: { APP_VERSION: "${{ inputs.version }}" }
         run: |
           apk="$RUNNER_TEMP/app.apk"; out="$RUNNER_TEMP/out"
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           sha="$(sha256sum "$apk" | cut -d' ' -f1)"; size="$(stat -c %s "$apk")"
-          # sed reads its whole input (head would close the pipe under pipefail); a tool that fails leaves the value empty
-          badging="$("$bt/aapt2" dump badging "$apk" 2> /dev/null | sed -n '1p' || true)"
-          signer="$("$bt/apksigner" verify --print-certs "$apk" 2> /dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' || true)"
+          echo "apk sha256 $sha"
+          echo "apk size $size bytes"
           {
             echo "# build-apk result"
             echo "- code: $(git rev-parse HEAD)"
             echo "- profile: production-rustore (eas build --local on the public runner, run $GITHUB_RUN_ID)"
             echo "- sha256: $sha"
             echo "- size: $size bytes"
-            echo "- $badging"
-            echo "- signer certificate SHA-256: ${signer:-not read}"
-            echo "- google-services.json: not given to this build (no remote push in this APK)"
+            echo "- build-tools: $(basename "$bt")"
           } > "$out/RESULT.md"
-          echo "apk sha256 $sha"
-          echo "apk size $size bytes"
-          echo "apk $(printf '%s' "$badging" | grep -oE "(name|versionCode|versionName)='[^']*'" | tr '\n' ' ' || true)"
-          if [ -n "$signer" ]; then echo "apk signed: signer digest in RESULT.md"; else echo "apk signer NOT read"; fi
+          # what the two tools print goes to the private result branch whole; the code's script reads it. The words of
+          # apksigner change between build-tools (37: "V2 Signer:", older: "Signer #1"), so no pattern lives here.
+          "$bt/aapt2" dump badging "$apk" > "$out/aapt2-badging.log" 2> /dev/null || true
+          arc=0; "$bt/apksigner" verify --print-certs "$apk" > "$out/apksigner.log" 2>&1 || arc=$?
+          echo "apksigner verify rc $arc (build-tools $(basename "$bt"))"
+          frc=0
+          if [ -f scripts/release/apk-facts.mjs ]; then
+            node scripts/release/apk-facts.mjs --badging "$out/aapt2-badging.log" --certs "$out/apksigner.log" \
+              --version "$APP_VERSION" --result "$out/RESULT.md" > "$out/apk-facts.log" 2>&1 || frc=$?
+            # its verdict lines only (package, version numbers, fixed words: no digest, no name); the rest stays private
+            grep -E '^(apk [A-Za-z0-9._]+ versionCode [0-9]+ versionName [0-9A-Za-z.+-]+$|apk signed: |PASS apk-facts$|FAIL apk-facts: )' \
+              "$out/apk-facts.log" | cut -c1-200 || true
+          else
+            echo "the code has no scripts/release/apk-facts.mjs (a ref older than F-REL-12 of 26.12.2026)"; frc=1
+          fi
+          echo "apk-facts rc $frc"
+          echo "- google-services.json: not given to this build (no remote push in this APK)" >> "$out/RESULT.md"
           rc=0; bash scripts/check-all.sh android-release "$apk" > "$out/android-release.log" 2>&1 || rc=$?
           echo "check-all android-release rc $rc"; tail -n 1 "$out/android-release.log" | cut -c1-200
-          if [ -z "$signer" ] || [ "$rc" -ne 0 ]; then exit 1; fi
+          if [ "$arc" -ne 0 ] || [ "$frc" -ne 0 ] || [ "$rc" -ne 0 ]; then exit 1; fi
       - name: Push the APK and the logs to the private repository (branch build-result/<name>)
         if: always() && steps.install.outcome != 'skipped'
         working-directory: code

@@ -12,7 +12,7 @@ Started by hand (`workflow_dispatch`) by the team; pull requests and forks start
 | `eas-project.yml` | ref | none (prints the project id and owner) |
 | `app.yml` what=`e2e-android` | ref, name | `e2e-result/<name>`: logs + `verdict.json` |
 | `app.yml` what=`e2e-ios` | ref, name | `e2e-result/<name>`: logs + `verdict.json` |
-| `app.yml` what=`build-apk` | ref, name, version (optional) | `build-result/<name>`: the APK, `RESULT.md`, logs |
+| `app.yml` what=`build-apk` | ref, name, version (needed: MAJOR.MINOR.PATCH, not 0.0.0) | `build-result/<name>`: the APK, `RESULT.md`, logs |
 
 A name is new for each run: a result branch is pushed plainly, never forced, so a used name is refused.
 
