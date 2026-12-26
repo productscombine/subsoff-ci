@@ -1,0 +1,30 @@
+# Creates or links the Subsoff project on the Expo account of EXPO_TOKEN and prints its project id and owner (neither is a
+# secret). The id goes into app/app.config.ts extra.eas.projectId (F-REL-11). The token itself is never printed.
+name: eas-project
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "code branch to read app/app.config.ts from", required: false, default: "staging" }
+permissions: {}
+jobs:
+  project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check the inputs
+        env: { REF: "${{ inputs.ref }}" }
+        run: '[[ "$REF" =~ ^[a-z0-9][a-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }'
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Install (quiet)
+        run: npm ci --no-audit --no-fund --loglevel=error > /tmp/npm.log 2>&1; echo "npm ci rc $?"
+      - name: EAS account and project (ids only)
+        env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
+        working-directory: app
+        run: |
+          npx -y eas-cli@latest whoami > /tmp/who.txt 2>&1; echo "whoami rc $?"; head -1 /tmp/who.txt | grep -E '^[A-Za-z0-9_.-]+$' || echo "whoami: unexpected output"
+          npx -y eas-cli@latest init --non-interactive --force > /tmp/init.txt 2>&1; echo "init rc $?"
+          grep -oiE '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|(dynamic config[^.]*)|(error[^\n]{0,160})' /tmp/init.txt | sort -u | head -20
