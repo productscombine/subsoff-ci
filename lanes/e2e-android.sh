@@ -7,6 +7,12 @@ set -uo pipefail
 out="$RUNNER_TEMP/out"
 adb install -r "$RUNNER_TEMP/app.apk" > "$out/adb-install.log" 2>&1; echo "apk install rc $?"
 adb reverse tcp:8790 tcp:8790 > "$out/adb-reverse.log" 2>&1; echo "adb reverse tcp:8790 rc $?"
+# shots-2612i (26.12): a launcher «isn't responding» dialog covered the app. Hide error dialogs, let the launcher
+# settle on the home screen, close any dialog already shown.
+adb shell settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
+adb shell input keyevent KEYCODE_HOME > /dev/null 2>&1 || true
+sleep 20
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 if [ "${WHAT:-e2e-android}" = "store-shots" ]; then
   # what=store-shots: the store screenshots of tools/store-shots/render.mjs (F-REL-08) from the same e2e build and
   # fixture backend; the PNGs go to the result branch under shots/ (our own screens, no secret).
