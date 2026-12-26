@@ -7,6 +7,8 @@
 #                       the Maestro flows of e2e/ against the code's fixture backend on port 8790
 #   what = e2e-ios      macOS: the same on an iOS simulator (a simulator build needs no Apple credentials)
 #   what = build-apk    ubuntu: the store APK (profile production-rustore) signed by the RuStore upload key
+#   what = build-ipa    macOS: the store IPA (profile production-ios) signed by the Apple Distribution certificate,
+#                       uploaded to App Store Connect (altool, team API key); the IPA itself is not kept anywhere else
 # Started by hand (workflow_dispatch) only; a pull request or a fork starts nothing and has no secrets.
 name: app
 run-name: "app ${{ inputs.what }} ${{ inputs.name }}"
@@ -16,11 +18,11 @@ on:
       ref: { description: "code branch of the private repository", required: true, default: "staging" }
       name: { description: "result name, new for each run (the result branch is <kind>-result/<name>)", required: true }
       what:
-        description: "e2e-android | e2e-ios | build-apk | store-shots"
+        description: "e2e-android | e2e-ios | build-apk | build-ipa | store-shots"
         required: true
         type: choice
-        options: [e2e-android, e2e-ios, build-apk, store-shots]
-      version: { description: "build-apk only, and needed there: MAJOR.MINOR.PATCH of the APK (a store APK is never 0.0.0)", required: false, default: "" }
+        options: [e2e-android, e2e-ios, build-apk, build-ipa, store-shots]
+      version: { description: "build-apk and build-ipa only, and needed there: MAJOR.MINOR.PATCH of the APK (a store APK is never 0.0.0)", required: false, default: "" }
 permissions: {}
 concurrency: { group: "app-${{ inputs.what }}-${{ inputs.name }}", cancel-in-progress: false }
 defaults:
@@ -45,7 +47,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
         uses: actions/checkout@v4
@@ -126,7 +128,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
         uses: actions/checkout@v4
@@ -209,7 +211,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
           # run 51923653626 gave none and built 0.0.0: the store profile gets its version from this input alone
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: build-apk needs MAJOR.MINOR.PATCH"; exit 1; }
           [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
@@ -328,3 +330,133 @@ jobs:
           fi
           node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$out"
           bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" build "$NAME" "$out"
+
+  build-ipa:
+    if: inputs.what == 'build-ipa'
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - name: Check the inputs
+        env: { REF: "${{ inputs.ref }}", NAME: "${{ inputs.name }}", WHAT: "${{ inputs.what }}", VERSION: "${{ inputs.version }}" }
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: build-ipa needs MAJOR.MINOR.PATCH"; exit 1; }
+          [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Fetch the lane scripts (this repository)
+        uses: actions/checkout@v4
+        with: { path: ci, persist-credentials: false, show-progress: false }
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Install (quiet)
+        id: install
+        working-directory: code
+        run: |
+          echo "code $(git rev-parse --short=8 HEAD)"
+          rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
+          echo "npm ci rc $rc"; exit "$rc"
+      - name: The build tools of a local iOS build (fastlane, CocoaPods)
+        run: |
+          command -v fastlane > /dev/null || brew install fastlane > "$RUNNER_TEMP/out/brew.log" 2>&1 || true
+          command -v pod > /dev/null || brew install cocoapods >> "$RUNNER_TEMP/out/brew.log" 2>&1 || true
+          rc=0; { command -v fastlane > /dev/null && command -v pod > /dev/null; } || rc=1
+          echo "fastlane and pod present rc $rc"; xcodebuild -version | head -1; exit "$rc"
+      - name: The version into this checkout's app/eas.json (never committed)
+        working-directory: code
+        env: { APP_VERSION: "${{ inputs.version }}" }
+        run: |
+          rc=0; node scripts/release-eas-inputs.mjs version > /dev/null 2>&1 || rc=$?
+          echo "version rc $rc"; exit "$rc"
+      - name: The distribution certificate and the App Store profile into app/credentials.json (never committed)
+        working-directory: code/app
+        env:
+          IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_PROFILE_B64: ${{ secrets.IOS_PROFILE_B64 }}
+        run: |
+          # eas-cli 27.11 cannot make remote iOS credentials without a prompt (SetUpDistributionCertificate
+          # runNonInteractiveAsync), so this checkout's production-ios reads local ones; the repository keeps "remote"
+          rc=0
+          node -e '
+            const fs = require("fs"), t = process.env.RUNNER_TEMP;
+            for (const k of ["IOS_DIST_P12_B64", "IOS_DIST_P12_PASSWORD", "IOS_PROFILE_B64"]) if (!process.env[k]) throw new Error("missing " + k);
+            fs.writeFileSync(t + "/dist.p12", Buffer.from(process.env.IOS_DIST_P12_B64, "base64"));
+            fs.writeFileSync(t + "/appstore.mobileprovision", Buffer.from(process.env.IOS_PROFILE_B64, "base64"));
+            fs.writeFileSync("credentials.json", JSON.stringify({ ios: { provisioningProfilePath: t + "/appstore.mobileprovision",
+              distributionCertificate: { path: t + "/dist.p12", password: process.env.IOS_DIST_P12_PASSWORD } } }));
+            const eas = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+            eas.build["production-ios"].ios.credentialsSource = "local";
+            fs.writeFileSync("eas.json", JSON.stringify(eas, null, 2));
+          ' > /dev/null 2> "$RUNNER_TEMP/cred.err" || rc=$?
+          [ "$rc" -eq 0 ] || cut -c1-160 "$RUNNER_TEMP/cred.err"
+          echo "ios credentials rc $rc"; exit "$rc"
+      - name: Build the store IPA (eas build --local, profile production-ios)
+        id: build
+        working-directory: code/app
+        env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
+        run: |
+          rc=0
+          npx --no-install eas-cli build --local --platform ios --profile production-ios --non-interactive \
+            --output "$RUNNER_TEMP/app.ipa" > "$RUNNER_TEMP/out/eas-build.log" 2>&1 || rc=$?
+          echo "eas build rc $rc"
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/app.ipa" ]; then
+            grep -E '(error|Error|ERROR|failed|FAILED)' "$RUNNER_TEMP/out/eas-build.log" | grep -v -i 'token\|password' | tail -n 15 | cut -c1-220
+            echo "no IPA"; exit 1
+          fi
+      - name: The IPA - sha256, size, bundle id, version, build number
+        id: facts
+        if: steps.build.outcome == 'success'
+        run: |
+          ipa="$RUNNER_TEMP/app.ipa"; out="$RUNNER_TEMP/out"
+          sha="$(shasum -a 256 "$ipa" | cut -d' ' -f1)"; size="$(stat -f %z "$ipa")"
+          mkdir -p "$RUNNER_TEMP/ipa" && unzip -q "$ipa" 'Payload/*.app/Info.plist' -d "$RUNNER_TEMP/ipa"
+          plist="$(ls "$RUNNER_TEMP"/ipa/Payload/*.app/Info.plist)"
+          bid="$(plutil -extract CFBundleIdentifier raw "$plist")"
+          ver="$(plutil -extract CFBundleShortVersionString raw "$plist")"
+          bn="$(plutil -extract CFBundleVersion raw "$plist")"
+          echo "ipa sha256 $sha"; echo "ipa size $size bytes"; echo "ipa $bid version $ver build $bn"
+          { echo "# build-ipa result"; echo "- code: $(cd "$GITHUB_WORKSPACE/code" && git rev-parse HEAD)"
+            echo "- profile: production-ios (eas build --local on the public runner, run $GITHUB_RUN_ID)"
+            echo "- sha256: $sha"; echo "- size: $size bytes"; echo "- $bid $ver ($bn)"; } > "$out/RESULT.md"
+      - name: Upload the IPA to App Store Connect (altool, team API key)
+        id: upload
+        if: steps.build.outcome == 'success'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+        run: |
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+          rc=0
+          xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/app.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
+            > "$RUNNER_TEMP/out/altool.log" 2>&1 || rc=$?
+          echo "altool upload rc $rc"
+          grep -E 'UPLOAD SUCCEEDED|No errors uploading|ERROR ITMS-[0-9]+|error' "$RUNNER_TEMP/out/altool.log" | cut -c1-220 | head -n 12
+          echo "- altool upload rc $rc" >> "$RUNNER_TEMP/out/RESULT.md"
+          exit "$rc"
+      - name: Remove the key files
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/code/app/credentials.json" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/cred.err"
+          rm -rf "$HOME/.appstoreconnect/private_keys"
+      - name: Push the logs to the private repository (branch build-result/<name>)
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: code
+        env:
+          NAME: ${{ inputs.name }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          IOS_PROFILE_B64: ${{ secrets.IOS_PROFILE_B64 }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+          SCRUB: "EXPO_TOKEN IOS_DIST_P12_PASSWORD IOS_DIST_P12_B64 IOS_PROFILE_B64 ASC_KEY_P8_B64"
+        run: |
+          git checkout -- app/eas.json 2> /dev/null || true
+          node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$RUNNER_TEMP/out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" build "$NAME" "$RUNNER_TEMP/out"
