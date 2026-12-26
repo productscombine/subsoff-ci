@@ -1,0 +1,318 @@
+# The Subsoff app lanes on a public runner (free minutes): device tests and builds. The product code is PRIVATE: it is
+# fetched with a deploy key for the run and never printed. This log shows only verdict lines (step names, exit codes,
+# flow names, an APK's sha256 and size). Everything else - build logs, Maestro logs, the verdict file, the APK - goes
+# back to the private repository on a branch e2e-result/<name> or build-result/<name>. Nothing is ever uploaded as an
+# artifact of this repository, and no secret and no environment is printed.
+#   what = e2e-android  ubuntu: `eas build --local` of the profile e2e (no store credentials), the Android emulator,
+#                       the Maestro flows of e2e/ against the code's fixture backend on port 8790
+#   what = e2e-ios      macOS: the same on an iOS simulator (a simulator build needs no Apple credentials)
+#   what = build-apk    ubuntu: the store APK (profile production-rustore) signed by the RuStore upload key
+# Started by hand (workflow_dispatch) only; a pull request or a fork starts nothing and has no secrets.
+name: app
+run-name: "app ${{ inputs.what }} ${{ inputs.name }}"
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "code branch of the private repository", required: true, default: "staging" }
+      name: { description: "result name, new for each run (the result branch is <kind>-result/<name>)", required: true }
+      what:
+        description: "e2e-android | e2e-ios | build-apk"
+        required: true
+        type: choice
+        options: [e2e-android, e2e-ios, build-apk]
+      version: { description: "build-apk only: MAJOR.MINOR.PATCH of the APK (empty = the config's 0.0.0)", required: false, default: "" }
+permissions: {}
+concurrency: { group: "app-${{ inputs.what }}-${{ inputs.name }}", cancel-in-progress: false }
+defaults:
+  run:
+    shell: bash
+env:
+  MAESTRO_VERSION: "2.14.0"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
+  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
+  # the build and the flows read child output: run as a laptop does (train.yml, Q-GLUE-T3B-4)
+  FORCE_COLOR: "0"
+  NO_COLOR: "1"
+
+jobs:
+  e2e-android:
+    if: inputs.what == 'e2e-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check the inputs
+        env: { REF: "${{ inputs.ref }}", NAME: "${{ inputs.name }}", WHAT: "${{ inputs.what }}" }
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Fetch the lane scripts (this repository)
+        uses: actions/checkout@v4
+        with: { path: ci, persist-credentials: false, show-progress: false }
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Free disk space for the Gradle build and the emulator image
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}/CodeQL" || true
+          df -h / | tail -1 | awk '{print "disk free " $4}'
+      - name: Install (quiet)
+        id: install
+        working-directory: code
+        run: |
+          echo "code $(git rev-parse --short=8 HEAD)"
+          rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
+          echo "npm ci rc $rc"; exit "$rc"
+      - name: Build the e2e APK (eas build --local, no store credentials)
+        id: build
+        working-directory: code/app
+        env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
+        run: |
+          rc=0
+          npx --no-install eas-cli build --local --platform android --profile e2e --non-interactive \
+            --output "$RUNNER_TEMP/app.apk" > "$RUNNER_TEMP/out/eas-build.log" 2>&1 || rc=$?
+          echo "eas build rc $rc"
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/app.apk" ]; then echo "no APK"; exit 1; fi
+          echo "apk bytes $(stat -c %s "$RUNNER_TEMP/app.apk")"
+      - name: Install Maestro (pinned release, no install script)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/maestro/bin/maestro" --version 2> /dev/null | tail -1
+      - name: Run the flows on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          working-directory: code
+          # never swiftshader_indirect: its drawing code crashed the emulator (SIGSEGV) on the stand kit's runs
+          emulator-options: -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/ci/lanes/e2e-android.sh"
+      - name: Verdict
+        id: verdict
+        if: always() && steps.install.outcome == 'success'
+        working-directory: code
+        run: bash "$GITHUB_WORKSPACE/ci/lanes/verdict.sh" e2e-android
+      - name: Push the full logs to the private repository (branch e2e-result/<name>)
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: code
+        env: { NAME: "${{ inputs.name }}", EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}", SCRUB: "EXPO_TOKEN" }
+        run: |
+          node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$RUNNER_TEMP/out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" e2e "$NAME" "$RUNNER_TEMP/out"
+
+  e2e-ios:
+    if: inputs.what == 'e2e-ios'
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - name: Check the inputs
+        env: { REF: "${{ inputs.ref }}", NAME: "${{ inputs.name }}", WHAT: "${{ inputs.what }}" }
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Fetch the lane scripts (this repository)
+        uses: actions/checkout@v4
+        with: { path: ci, persist-credentials: false, show-progress: false }
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Install (quiet)
+        id: install
+        working-directory: code
+        run: |
+          echo "code $(git rev-parse --short=8 HEAD)"
+          rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
+          echo "npm ci rc $rc"; exit "$rc"
+      - name: The build tools of a local iOS build (fastlane, CocoaPods)
+        run: |
+          command -v fastlane > /dev/null || brew install fastlane > "$RUNNER_TEMP/out/brew.log" 2>&1 || true
+          command -v pod > /dev/null || brew install cocoapods >> "$RUNNER_TEMP/out/brew.log" 2>&1 || true
+          rc=0; { command -v fastlane > /dev/null && command -v pod > /dev/null; } || rc=1
+          echo "fastlane and pod present rc $rc"; exit "$rc"
+      - name: Build the e2e app for the simulator (eas build --local, no Apple credentials)
+        id: build
+        working-directory: code/app
+        env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
+        run: |
+          rc=0
+          npx --no-install eas-cli build --local --platform ios --profile e2e --non-interactive \
+            --output "$RUNNER_TEMP/app.tar.gz" > "$RUNNER_TEMP/out/eas-build.log" 2>&1 || rc=$?
+          echo "eas build rc $rc"
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/app.tar.gz" ]; then echo "no simulator build"; exit 1; fi
+      - name: Install Maestro (pinned release, no install script)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/maestro/bin/maestro" --version 2> /dev/null | tail -1
+      - name: Boot a simulator with the app
+        run: |
+          mkdir -p "$RUNNER_TEMP/app" && tar -xzf "$RUNNER_TEMP/app.tar.gz" -C "$RUNNER_TEMP/app"
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 3 -name '*.app' -print -quit)"
+          [ -n "$app" ] || { echo "no .app in the build"; exit 1; }
+          runtime="$(xcrun simctl list runtimes available -j | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes.filter((x)=>/iOS/.test(x.name)).sort((a,b)=>a.version.localeCompare(b.version,undefined,{numeric:true})).pop();console.log(r.identifier)')"
+          udid="$(xcrun simctl create subsoff-e2e "iPhone 16" "$runtime")"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b > "$RUNNER_TEMP/out/sim-boot.log" 2>&1
+          rc=0; xcrun simctl install "$udid" "$app" > "$RUNNER_TEMP/out/sim-install.log" 2>&1 || rc=$?
+          echo "app install rc $rc"; exit "$rc"
+      - name: Run the flows on the simulator
+        working-directory: code
+        run: |
+          # the simulator shares the runner's loopback: the app reaches the fixture backend on localhost:8790 as it is
+          rc=0
+          node tools/e2e-backend/runner.mjs --maestro-output "$RUNNER_TEMP/out/maestro.log" > "$RUNNER_TEMP/out/runner.log" 2>&1 || rc=$?
+          # the verdict step reads the log and decides
+          echo "flows runner rc $rc"
+      - name: Verdict
+        id: verdict
+        if: always() && steps.install.outcome == 'success'
+        working-directory: code
+        run: bash "$GITHUB_WORKSPACE/ci/lanes/verdict.sh" e2e-ios
+      - name: Push the full logs to the private repository (branch e2e-result/<name>)
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: code
+        env: { NAME: "${{ inputs.name }}", EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}", SCRUB: "EXPO_TOKEN" }
+        run: |
+          node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$RUNNER_TEMP/out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" e2e "$NAME" "$RUNNER_TEMP/out"
+
+  build-apk:
+    if: inputs.what == 'build-apk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check the inputs
+        env: { REF: "${{ inputs.ref }}", NAME: "${{ inputs.name }}", WHAT: "${{ inputs.what }}", VERSION: "${{ inputs.version }}" }
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Fetch the lane scripts (this repository)
+        uses: actions/checkout@v4
+        with: { path: ci, persist-credentials: false, show-progress: false }
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@v4
+        with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Free disk space for the Gradle build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}/CodeQL" || true
+          df -h / | tail -1 | awk '{print "disk free " $4}'
+      - name: Install (quiet)
+        id: install
+        working-directory: code
+        run: |
+          echo "code $(git rev-parse --short=8 HEAD)"
+          rc=0; npm ci --no-audit --no-fund --loglevel=error > "$RUNNER_TEMP/out/npm-ci.log" 2>&1 || rc=$?
+          echo "npm ci rc $rc"; exit "$rc"
+      - name: The version into this checkout's app/eas.json (never committed)
+        if: inputs.version != ''
+        working-directory: code
+        env: { APP_VERSION: "${{ inputs.version }}" }
+        run: |
+          rc=0; node scripts/release-eas-inputs.mjs version > /dev/null 2>&1 || rc=$?
+          echo "version rc $rc"; exit "$rc"
+      - name: The upload key into app/credentials.json (keystore in the runner's temp folder; neither is committed)
+        working-directory: code
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          rc=0
+          node scripts/release/android-credentials.mjs --keystore "$RUNNER_TEMP/upload.p12" > /dev/null 2> "$RUNNER_TEMP/cred.err" || rc=$?
+          # its error line names a variable or a path, never a value
+          [ "$rc" -eq 0 ] || cut -c1-160 "$RUNNER_TEMP/cred.err"
+          echo "credentials rc $rc"; exit "$rc"
+      - name: Build the store APK (eas build --local, profile production-rustore)
+        id: build
+        working-directory: code/app
+        env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
+        run: |
+          rc=0
+          npx --no-install eas-cli build --local --platform android --profile production-rustore --non-interactive \
+            --output "$RUNNER_TEMP/app.apk" > "$RUNNER_TEMP/out/eas-build.log" 2>&1 || rc=$?
+          echo "eas build rc $rc"
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/app.apk" ]; then echo "no APK"; exit 1; fi
+      - name: Remove the key files
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/code/app/credentials.json" "$RUNNER_TEMP/upload.p12" "$RUNNER_TEMP/cred.err"
+      - name: The APK - sha256, size, package, version, signer; the platform rules of the code
+        id: facts
+        if: steps.build.outcome == 'success'
+        working-directory: code
+        run: |
+          apk="$RUNNER_TEMP/app.apk"; out="$RUNNER_TEMP/out"
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          sha="$(sha256sum "$apk" | cut -d' ' -f1)"; size="$(stat -c %s "$apk")"
+          # sed reads its whole input (head would close the pipe under pipefail); a tool that fails leaves the value empty
+          badging="$("$bt/aapt2" dump badging "$apk" 2> /dev/null | sed -n '1p' || true)"
+          signer="$("$bt/apksigner" verify --print-certs "$apk" 2> /dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' || true)"
+          {
+            echo "# build-apk result"
+            echo "- code: $(git rev-parse HEAD)"
+            echo "- profile: production-rustore (eas build --local on the public runner, run $GITHUB_RUN_ID)"
+            echo "- sha256: $sha"
+            echo "- size: $size bytes"
+            echo "- $badging"
+            echo "- signer certificate SHA-256: ${signer:-not read}"
+            echo "- google-services.json: not given to this build (no remote push in this APK)"
+          } > "$out/RESULT.md"
+          echo "apk sha256 $sha"
+          echo "apk size $size bytes"
+          echo "apk $(printf '%s' "$badging" | grep -oE "(name|versionCode|versionName)='[^']*'" | tr '\n' ' ' || true)"
+          if [ -n "$signer" ]; then echo "apk signed: signer digest in RESULT.md"; else echo "apk signer NOT read"; fi
+          rc=0; bash scripts/check-all.sh android-release "$apk" > "$out/android-release.log" 2>&1 || rc=$?
+          echo "check-all android-release rc $rc"; tail -n 1 "$out/android-release.log" | cut -c1-200
+          if [ -z "$signer" ] || [ "$rc" -ne 0 ]; then exit 1; fi
+      - name: Push the APK and the logs to the private repository (branch build-result/<name>)
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: code
+        env:
+          NAME: ${{ inputs.name }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          SCRUB: "EXPO_TOKEN ANDROID_KEYSTORE_PASSWORD ANDROID_KEYSTORE_B64"
+        run: |
+          out="$RUNNER_TEMP/out"; apk="$RUNNER_TEMP/app.apk"
+          if [ -s "$apk" ]; then
+            # GitHub refuses a file over 100 MB: a bigger APK goes in parts, joined by `cat app.apk.part-* > app.apk`
+            if [ "$(stat -c %s "$apk")" -gt 94371840 ]; then
+              split -b 90m "$apk" "$out/app.apk.part-"
+              echo "- the APK is in parts: cat app.apk.part-* > app.apk, then check the sha256 above" >> "$out/RESULT.md"
+              echo "apk pushed in $(ls "$out"/app.apk.part-* | wc -l) parts"
+            else
+              cp "$apk" "$out/app.apk"
+            fi
+          fi
+          node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" build "$NAME" "$out"
