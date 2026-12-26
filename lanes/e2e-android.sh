@@ -7,6 +7,13 @@ set -uo pipefail
 out="$RUNNER_TEMP/out"
 adb install -r "$RUNNER_TEMP/app.apk" > "$out/adb-install.log" 2>&1; echo "apk install rc $?"
 adb reverse tcp:8790 tcp:8790 > "$out/adb-reverse.log" 2>&1; echo "adb reverse tcp:8790 rc $?"
-node tools/e2e-backend/runner.mjs --maestro-output "$out/maestro.log" > "$out/runner.log" 2>&1; echo "flows runner rc $?"
+if [ "${WHAT:-e2e-android}" = "store-shots" ]; then
+  # what=store-shots: the store screenshots of tools/store-shots/render.mjs (F-REL-08) from the same e2e build and
+  # fixture backend; the PNGs go to the result branch under shots/ (our own screens, no secret).
+  node tools/store-shots/render.mjs --out "$out/shots" --maestro-output "$out/maestro-shots.log" > "$out/render.log" 2>&1
+  echo "store-shots rc $?"
+else
+  node tools/e2e-backend/runner.mjs --maestro-output "$out/maestro.log" > "$out/runner.log" 2>&1; echo "flows runner rc $?"
+fi
 adb logcat -d -t 20000 > "$out/logcat.log" 2>&1 || true
 exit 0

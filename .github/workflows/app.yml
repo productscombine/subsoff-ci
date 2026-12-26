@@ -16,10 +16,10 @@ on:
       ref: { description: "code branch of the private repository", required: true, default: "staging" }
       name: { description: "result name, new for each run (the result branch is <kind>-result/<name>)", required: true }
       what:
-        description: "e2e-android | e2e-ios | build-apk"
+        description: "e2e-android | e2e-ios | build-apk | store-shots"
         required: true
         type: choice
-        options: [e2e-android, e2e-ios, build-apk]
+        options: [e2e-android, e2e-ios, build-apk, store-shots]
       version: { description: "build-apk only, and needed there: MAJOR.MINOR.PATCH of the APK (a store APK is never 0.0.0)", required: false, default: "" }
 permissions: {}
 concurrency: { group: "app-${{ inputs.what }}-${{ inputs.name }}", cancel-in-progress: false }
@@ -36,7 +36,7 @@ env:
 
 jobs:
   e2e-android:
-    if: inputs.what == 'e2e-android'
+    if: inputs.what == 'e2e-android' || inputs.what == 'store-shots'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -45,7 +45,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
         uses: actions/checkout@v4
@@ -102,10 +102,10 @@ jobs:
           working-directory: code
           # never swiftshader_indirect: its drawing code crashed the emulator (SIGSEGV) on the stand kit's runs
           emulator-options: -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/ci/lanes/e2e-android.sh"
+          script: WHAT="${{ inputs.what }}" bash "$GITHUB_WORKSPACE/ci/lanes/e2e-android.sh"
       - name: Verdict
         id: verdict
-        if: always() && steps.install.outcome == 'success'
+        if: always() && steps.install.outcome == 'success' && inputs.what == 'e2e-android'
         working-directory: code
         run: bash "$GITHUB_WORKSPACE/ci/lanes/verdict.sh" e2e-android
       - name: Push the full logs to the private repository (branch e2e-result/<name>)
@@ -126,7 +126,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
         uses: actions/checkout@v4
@@ -209,7 +209,7 @@ jobs:
         run: |
           [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "bad name"; exit 1; }
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk)$ ]] || { echo "bad what"; exit 1; }
+          [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|store-shots)$ ]] || { echo "bad what"; exit 1; }
           # run 51923653626 gave none and built 0.0.0: the store profile gets its version from this input alone
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: build-apk needs MAJOR.MINOR.PATCH"; exit 1; }
           [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
