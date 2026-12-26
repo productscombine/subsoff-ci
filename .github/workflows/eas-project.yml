@@ -25,6 +25,8 @@ jobs:
         env: { EXPO_TOKEN: "${{ secrets.EXPO_TOKEN }}" }
         working-directory: app
         run: |
-          npx -y eas-cli@latest whoami > /tmp/who.txt 2>&1; echo "whoami rc $?"; head -1 /tmp/who.txt | grep -E '^[A-Za-z0-9_.-]+$' || echo "whoami: unexpected output"
+          set +e
+          npx -y eas-cli@latest whoami > /tmp/who.txt 2>&1; echo "whoami rc $?"; head -3 /tmp/who.txt | cut -c1-80
           npx -y eas-cli@latest init --non-interactive --force > /tmp/init.txt 2>&1; echo "init rc $?"
-          grep -oiE '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|(dynamic config[^.]*)|(error[^\n]{0,160})' /tmp/init.txt | sort -u | head -20
+          # GitHub masks the secret's value in the log; eas-cli never prints the token.
+          tail -40 /tmp/init.txt | cut -c1-200
