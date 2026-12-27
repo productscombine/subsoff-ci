@@ -25,6 +25,11 @@ jobs:
       - name: Fetch the private code (deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: productscombine/subsoff, ref: staging, ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", fetch-depth: 0, show-progress: false }
+      - name: Route pushes to the private results repository (the code key is read-only)
+        env: { SUBSOFF_RESULTS_KEY: "${{ secrets.SUBSOFF_RESULTS_KEY }}" }
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lanes/results-remote.sh" -o "$RUNNER_TEMP/results-remote.sh"
+          bash "$RUNNER_TEMP/results-remote.sh"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6

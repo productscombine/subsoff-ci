@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# push-result.sh <kind> <name> <dir>   (cwd = the checkout of the private code, which holds the deploy key)
+# push-result.sh <kind> <name> <dir>   (cwd = the checkout of the private code; its pushes go to subsoff-results, results-remote.sh)
 # Pushes the files of <dir> as ONE parentless commit to the branch <kind>-result/<name> of the private repository.
 # A plain push, never forced: a name is new for each run, an existing branch is refused. Prints one line, no file text.
 set -uo pipefail
@@ -17,7 +17,7 @@ commit="$(git -c user.name=subsoff-ci -c user.email=subsoff-ci@users.noreply.git
   commit-tree "$tree" -m "$kind result $name (runner run ${GITHUB_RUN_ID:-local})")" || { echo "push-result: no commit"; exit 1; }
 for try in 1 2 3; do
   if git push -q origin "$commit:refs/heads/$kind-result/$name" > /dev/null 2>&1; then
-    echo "result pushed: branch $kind-result/$name of the private repository"
+    echo "result pushed: branch $kind-result/$name of the private results repository"
     exit 0
   fi
   sleep $((try * 10))
