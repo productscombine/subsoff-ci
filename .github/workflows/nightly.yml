@@ -34,7 +34,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
           [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
-          day="$(date -u +%Y%m%d)-${GITHUB_RUN_ATTEMPT}"
+          day="$(date -u +%Y%m%d)-${GITHUB_RUN_ID}"
           gh workflow run app.yml -f ref="$REF" -f name="nightly-$day-android" -f what=e2e-android
           gh workflow run app.yml -f ref="$REF" -f name="nightly-$day-ios" -f what=e2e-ios
           echo "started: e2e-android and e2e-ios, results on e2e-result/nightly-$day-*"
@@ -82,4 +82,4 @@ jobs:
         env: { GATE: "${{ matrix.gate }}" }
         run: |
           node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$RUNNER_TEMP/out"
-          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" nightly "$(date -u +%Y%m%d)-${GITHUB_RUN_ATTEMPT}-$GATE" "$RUNNER_TEMP/out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" nightly "$(date -u +%Y%m%d)-${GITHUB_RUN_ID}-$GATE" "$RUNNER_TEMP/out"
