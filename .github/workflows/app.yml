@@ -206,6 +206,8 @@ jobs:
           node tools/e2e-backend/runner.mjs --maestro-output "$RUNNER_TEMP/out/maestro.log" > "$RUNNER_TEMP/out/runner.log" 2>&1 || rc=$?
           # the verdict step reads the log and decides
           echo "flows runner rc $rc"
+          # the hierarchy and screenshots of each failed step, as the Android lane keeps them (r39: iOS had none)
+          if [ -d "$HOME/.maestro/tests" ]; then cp -r "$HOME/.maestro/tests" "$RUNNER_TEMP/out/maestro-debug" 2> /dev/null || true; fi
       - name: Verdict
         id: verdict
         if: always() && steps.install.outcome == 'success'
