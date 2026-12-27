@@ -1,0 +1,81 @@
+# The nightly checks of the Subsoff code on this public runner (free minutes), moved here on 27.12.2026 from the private
+# repository's own workflow «nightly», whose jobs stopped starting there: «recent account payments have failed or your
+# spending limit needs to be increased» (private Actions minutes). Same three checks, same gates of scripts/check-all.sh:
+#   e2e       - starts app.yml e2e-android and e2e-ios on the same ref (every Maestro flow of e2e/, emulator and simulator)
+#   mutation  - the mutation score of the domain core
+#   deps      - a fresh vulnerability read of the dependencies
+# The product code is PRIVATE: fetched with the deploy key, never printed. This log shows step names and exit codes only;
+# the full logs go back to the private repository on the branch nightly-result/<name>. No artifact, no secret printed.
+name: nightly
+run-name: "nightly ${{ inputs.ref || 'staging' }}"
+on:
+  schedule:
+    - cron: "0 1 * * *" # 01:00 UTC = 06:00 Tashkent, as the private workflow had it
+  workflow_dispatch:
+    inputs:
+      ref: { description: "code branch of the private repository", required: true, default: "staging" }
+permissions: {}
+concurrency: { group: "nightly-${{ inputs.ref || 'staging' }}", cancel-in-progress: false }
+defaults:
+  run:
+    shell: bash
+env:
+  REF: "${{ inputs.ref || 'staging' }}"
+  FORCE_COLOR: "0"
+  NO_COLOR: "1"
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: write }
+    steps:
+      - name: Start the device lanes of app.yml (Android emulator, iOS simulator)
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          day="$(date -u +%Y%m%d)-${GITHUB_RUN_ATTEMPT}"
+          gh workflow run app.yml -f ref="$REF" -f name="nightly-$day-android" -f what=e2e-android
+          gh workflow run app.yml -f ref="$REF" -f name="nightly-$day-ios" -f what=e2e-ios
+          echo "started: e2e-android and e2e-ios, results on e2e-result/nightly-$day-*"
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [mutation, deps]
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9/._-]{1,60}$ ]] || { echo "bad ref"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Fetch the lane scripts (this repository)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { path: ci, persist-credentials: false, show-progress: false }
+      - name: Fetch the private code (deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { repository: productscombine/subsoff, ref: "${{ env.REF }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - name: Install (quiet)
+        id: install
+        working-directory: code
+        run: |
+          npm ci > "$RUNNER_TEMP/out/npm-ci.log" 2>&1; rc=$?
+          echo "npm ci rc $rc"; exit $rc
+      - name: Run the gate (full log to the private repository)
+        id: gate
+        working-directory: code
+        env: { GATE: "${{ matrix.gate }}" }
+        run: |
+          bash scripts/check-all.sh "$GATE" > "$RUNNER_TEMP/out/$GATE.log" 2>&1; rc=$?
+          echo "$GATE rc $rc" | tee "$RUNNER_TEMP/out/VERDICT-$GATE.txt"; exit $rc
+      - name: Push the full logs to the private repository (branch nightly-result/<name>)
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: code
+        env: { GATE: "${{ matrix.gate }}" }
+        run: |
+          node "$GITHUB_WORKSPACE/ci/lanes/scrub.mjs" "$RUNNER_TEMP/out"
+          bash "$GITHUB_WORKSPACE/ci/lanes/push-result.sh" nightly "$(date -u +%Y%m%d)-${GITHUB_RUN_ATTEMPT}-$GATE" "$RUNNER_TEMP/out"

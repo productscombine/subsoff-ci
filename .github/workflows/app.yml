@@ -50,14 +50,14 @@ jobs:
           [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { path: ci, persist-credentials: false, show-progress: false }
       - name: Fetch the private code (deploy key)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: 17 }
       - name: Let the emulator use KVM
         run: |
@@ -77,7 +77,7 @@ jobs:
           echo "npm ci rc $rc"; exit "$rc"
       # the fixture backend seeds its published titles through the pipeline (scripts/py.mjs, r90): Python of
       # versions.json, the pipeline's pip set and its pinned spaCy model (run 51981445361: «no pipeline r90 … python_failed»)
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: "3.14" }
       - name: The pipeline's Python packages and spaCy model (quiet)
         working-directory: code
@@ -141,14 +141,14 @@ jobs:
           [[ "$WHAT" =~ ^(e2e-android|e2e-ios|build-apk|build-ipa|store-shots)$ ]] || { echo "bad what"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { path: ci, persist-credentials: false, show-progress: false }
       - name: Fetch the private code (deploy key)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: 17 }
       - name: Install (quiet)
         id: install
@@ -227,14 +227,14 @@ jobs:
           [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { path: ci, persist-credentials: false, show-progress: false }
       - name: Fetch the private code (deploy key)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: 17 }
       - name: Free disk space for the Gradle build
         run: |
@@ -356,12 +356,12 @@ jobs:
           [ "$VERSION" != "0.0.0" ] || { echo "bad version: 0.0.0 is the development version"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
       - name: Fetch the lane scripts (this repository)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { path: ci, persist-credentials: false, show-progress: false }
       - name: Fetch the private code (deploy key)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: productscombine/subsoff, ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SUBSOFF_DEPLOY_KEY }}", path: code, show-progress: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - name: Install (quiet)
         id: install
@@ -415,7 +415,7 @@ jobs:
             --output "$RUNNER_TEMP/app.ipa" > "$RUNNER_TEMP/out/eas-build.log" 2>&1 || rc=$?
           echo "eas build rc $rc"
           if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/app.ipa" ]; then
-            grep -E '(error|Error|ERROR|failed|FAILED)' "$RUNNER_TEMP/out/eas-build.log" | grep -v -i 'token\|password' | tail -n 15 | cut -c1-220
+            echo "eas build error lines: $(grep -cE '(error|Error|ERROR|failed|FAILED)' "$RUNNER_TEMP/out/eas-build.log") (the lines are in the private result branch only: a public log never shows build output)"
             echo "no IPA"; exit 1
           fi
       - name: The IPA - sha256, size, bundle id, version, build number
@@ -447,7 +447,7 @@ jobs:
           xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/app.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
             > "$RUNNER_TEMP/out/altool.log" 2>&1 || rc=$?
           echo "altool upload rc $rc"
-          grep -E 'UPLOAD SUCCEEDED|No errors uploading|ERROR ITMS-[0-9]+|error' "$RUNNER_TEMP/out/altool.log" | cut -c1-220 | head -n 12
+          grep -oE 'UPLOAD SUCCEEDED|No errors uploading|ERROR ITMS-[0-9]+' "$RUNNER_TEMP/out/altool.log" | sort | uniq -c | head -n 12
           echo "- altool upload rc $rc" >> "$RUNNER_TEMP/out/RESULT.md"
           exit "$rc"
       - name: Remove the key files

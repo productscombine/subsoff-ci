@@ -4,7 +4,7 @@
 # A plain push, never forced: a name is new for each run, an existing branch is refused. Prints one line, no file text.
 set -uo pipefail
 kind="${1:-}"; name="${2:-}"; dir="${3:-}"
-[[ "$kind" =~ ^(e2e|build)$ ]] || { echo "push-result: bad kind"; exit 1; }
+[[ "$kind" =~ ^(e2e|build|nightly)$ ]] || { echo "push-result: bad kind"; exit 1; }
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "push-result: bad name"; exit 1; }
 [ -d "$dir" ] || { echo "push-result: no result folder"; exit 1; }
 code="$(git rev-parse --absolute-git-dir)" || { echo "push-result: not in the code checkout"; exit 1; }
