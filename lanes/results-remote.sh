@@ -9,6 +9,8 @@ set -uo pipefail
 cmd="$(git config --get core.sshCommand)" || { echo "results-remote: no ssh command of the checkout"; exit 1; }
 codekey="$(printf '%s' "$cmd" | grep -oE -- '-i "[^"]+"' | head -1 | cut -d'"' -f2)"
 known="$(printf '%s' "$cmd" | grep -oE 'UserKnownHostsFile=[^" ]+' | head -1 | cut -d= -f2)"
+# actions/checkout writes these paths with a literal $RUNNER_TEMP (so they work in a container): expand it here
+codekey="${codekey//\$RUNNER_TEMP/$RUNNER_TEMP}"; known="${known//\$RUNNER_TEMP/$RUNNER_TEMP}"
 [ -s "$codekey" ] && [ -s "$known" ] || { echo "results-remote: the checkout's key files were not found"; exit 1; }
 rk="$RUNNER_TEMP/results_key"; cfg="$RUNNER_TEMP/results_ssh_config"
 ( umask 077; printf '%s\n' "$SUBSOFF_RESULTS_KEY" > "$rk" )
