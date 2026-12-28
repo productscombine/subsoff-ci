@@ -202,6 +202,16 @@ jobs:
         working-directory: code
         run: |
           # the simulator shares the runner's loopback: the app reaches the fixture backend on localhost:8790 as it is
+          # 28.12: F1 (the first flow) failed with «iOS driver not ready in time» and F2 hung at launch on 16e835dc while F3-F6
+          # passed: the XCTest driver is installed and started by the first Maestro session and that took longer than its
+          # default wait. So: a longer wait, and one warm-up session that only opens the driver (no app command, no verdict).
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=300000
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 3 -name '*.app' -print -quit)"
+          bid="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          mkdir -p "$RUNNER_TEMP/warmup"
+          printf 'appId: %s\n---\n- takeScreenshot: warmup\n' "$bid" > "$RUNNER_TEMP/warmup/warmup.yaml"
+          wrc=0; ( cd "$RUNNER_TEMP/warmup" && maestro test warmup.yaml ) > "$RUNNER_TEMP/out/maestro-warmup.log" 2>&1 || wrc=$?
+          echo "driver warm-up rc $wrc (not a verdict)"
           rc=0
           node tools/e2e-backend/runner.mjs --maestro-output "$RUNNER_TEMP/out/maestro.log" > "$RUNNER_TEMP/out/runner.log" 2>&1 || rc=$?
           # the verdict step reads the log and decides
